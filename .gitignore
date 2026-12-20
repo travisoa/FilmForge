@@ -5,6 +5,7 @@
 !/.gitattributes
 !/AGENTS.md
 !/CLAUDE.md
+!/LICENSE
 !/README.md
 !/config/
 !/config/omni.json
