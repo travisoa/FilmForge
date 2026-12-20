@@ -1,0 +1,65 @@
+{
+  "_说明": "Gemini Omni Flash（Google AI Studio / Gemini API）接口与计价配置。价格以官方账单为准；2026-12-19 按官方文档核对。改价格或参考汇率只改这里。",
+  "_来源": {
+    "接口文档": "https://aistudio.google.com/docs/omni.md",
+    "模型价格": "https://aistudio.google.com/docs/pricing.md#gemini-omni-1.2-flash"
+  },
+  "provider": "gemini",
+  "cli_candidates": ["gemini-api", "~/.local/bin/gemini-api"],
+  "usd_to_cny": 7.25,
+  "default_resolution": "720p",
+  "fps": 24,
+  "models": {
+    "omni": {
+      "id": "gemini-omni-1.2-flash",
+      "provider": "gemini",
+      "resolutions": ["360p", "720p", "1080p", "4k"],
+      "ratios": ["16:9", "9:16"],
+      "duration": [3, 10],
+      "_duration_note": "首尾帧双图插值仅支持 3–10 秒整数；单首帧/文生/R2V 支持 3–15 秒，本项目镜头流固定提交首尾双帧。",
+      "tokens_per_second": {
+        "360p": 1931,
+        "720p": 5792,
+        "1080p": 8688,
+        "4k": 17376
+      },
+      "usd_per_million_output_tokens": 12.0,
+      "usd_per_million_text_output_tokens": 9.0,
+      "usd_per_million_input_tokens": 1.5,
+      "estimated_input_tokens": 2200
+    }
+  },
+  "_token_formula": "视频输出 token ≈ 输出时长(秒) × tokens_per_second[分辨率]（720p 为 5792 token/秒）；费用(USD) = 输出 token × $12/1e6 + 输入 token × $1.5/1e6，再按 usd_to_cny 折算人民币计入片子预算。实际以返回的 usage 为准。",
+  "dimensions": {
+    "360p": {"16:9": [640, 360], "9:16": [360, 640]},
+    "720p": {"16:9": [1280, 720], "9:16": [720, 1280]},
+    "1080p": {"16:9": [1920, 1080], "9:16": [1080, 1920]},
+    "4k": {"16:9": [3840, 2160], "9:16": [2160, 3840]}
+  },
+  "max_inline_bytes": 14000000,
+  "arrears_markers": [
+    "paid tier",
+    "not available on the free tier",
+    "free tier is not available",
+    "enable billing",
+    "billing is disabled",
+    "billing account",
+    "InsufficientBalance",
+    "PAYMENT_REQUIRED",
+    "spending cap",
+    "spend cap",
+    "prepay balance",
+    "AccountFrozen"
+  ],
+  "rate_limit_markers": [
+    "RESOURCE_EXHAUSTED",
+    "rate_limit_exceeded",
+    "too_many_requests",
+    "rate-limits",
+    "rate limit",
+    "QuotaExceeded",
+    "exceeded your current quota",
+    "requests per minute",
+    "requests per day"
+  ]
+}

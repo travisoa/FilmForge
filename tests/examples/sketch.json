@@ -1,0 +1,25 @@
+{
+  "shots": [
+    {
+      "id": "S01",
+      "title": "远处的灯",
+      "note": "全景，深蓝背景",
+      "bg": "#16324f",
+      "bands": [{"y": [65, 100], "color": "#285973", "label": "水面"}],
+      "items": [
+        {"label": "灯塔", "box": [59, 30, 6, 35], "color": "#f5e6c4"},
+        {"label": "灯光", "box": [59, 20, 6, 10], "shape": "ellipse", "color": "#ffd166"}
+      ]
+    },
+    {
+      "id": "S02",
+      "title": "灯罩",
+      "note": "近景，暖黄背景",
+      "bg": "#ffd166",
+      "items": [
+        {"label": "外框", "box": [17, 16, 42, 74], "shape": "ellipse", "color": "#16324f"},
+        {"label": "灯芯", "box": [23, 27, 30, 52], "shape": "ellipse", "color": "#fff4d8"}
+      ]
+    }
+  ]
+}

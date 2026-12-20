@@ -1,0 +1,52 @@
+{
+  "fps": 24,
+  "size": [
+    1920,
+    1080
+  ],
+  "clips": [
+    {
+      "shot": "起剑",
+      "out_start": 0,
+      "frames": 168
+    },
+    {
+      "shot": "穿云",
+      "out_start": 168,
+      "frames": 72
+    },
+    {
+      "shot": "静心",
+      "out_start": 240,
+      "frames": 120
+    },
+    {
+      "shot": "同行",
+      "out_start": 360,
+      "frames": 120
+    },
+    {
+      "shot": "日出",
+      "out_start": 480,
+      "frames": 144
+    }
+  ],
+  "cuts": [
+    {
+      "frame": 168,
+      "time": 7
+    },
+    {
+      "frame": 240,
+      "time": 10
+    },
+    {
+      "frame": 360,
+      "time": 15
+    },
+    {
+      "frame": 480,
+      "time": 20
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "fps": 24,
+  "size": [640, 360],
+  "clips": [
+    {"file": "S01.mkv"},
+    {"file": "S02.mkv", "in": {"type": "dissolve", "frames": 8}}
+  ]
+}

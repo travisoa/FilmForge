@@ -1,0 +1,11 @@
+{
+  "title": "离线双镜测试",
+  "length_sec": 4,
+  "ratio": "16:9",
+  "budget_yuan": 0,
+  "music": "本地合成",
+  "subtitles": "无",
+  "default_model": "mini",
+  "resolution": "720p",
+  "gates": {"story": null, "style": null}
+}
