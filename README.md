@@ -1,4 +1,4 @@
-# FilmForge
+# 🎬FilmForge
 
 短片分镜、视频生成与无损后期处理工具集。项目通过 Python 脚本与 FFmpeg 管理从剧本、分镜草图、首尾帧绘制到视频生成与成片交付的流程，支持由 Claude Code 或 Codex 按阶段驱动，也可按镜头灵活选用 Three.js 或 Blender 完成三维预演、参考图导出与整段渲染。
 
