@@ -7,6 +7,10 @@
 !/CLAUDE.md
 !/LICENSE
 !/README.md
+!/docs/
+!/docs/workflow.md
+!/docs/workflow.svg
+!/docs/workflow-mobile.svg
 !/config/
 !/config/omni.json
 !/config/seedance.json

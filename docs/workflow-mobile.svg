@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 352" width="360" height="352" role="img" aria-labelledby="title desc">
+  <title id="title">短片制作的三条路线</title>
+  <desc id="desc">镜头计划通过后，直接绘制或借助三维参考绘制首尾帧，经审稿、报价和逐镜批准后生成视频。三维整段渲染可直接进入后期。</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; text-anchor: middle; fill: #1c3248; font-size: 17px; font-weight: 600 }
+    .detail { fill: #415970; font-size: 15px; font-weight: 400 }
+    .code { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 14px; font-weight: 500; fill: #405871 }
+    .base { fill: #f6f8fb; stroke: #bfcede }
+    .blue { fill: #eef4ff; stroke: #9cb9ee }
+    .teal { fill: #e6f7f4; stroke: #76beb4 }
+    .output { fill: #193758; stroke: #193758 }
+    .light { fill: #ffffff }
+    .pale { fill: #e2ecfc; font-weight: 400; font-size: 15px }
+    .blueText { fill: #214e9f }
+    .greenText { fill: #006d65 }
+    .left { text-anchor: start }
+    .small { font-size: 16px }
+    .wire { fill: none; stroke: #65819d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    .icon { fill: none; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 8 4 0 8z" fill="#65819d"/></marker>
+  </defs>
+  <!-- 前期确认 -->
+  <rect class="base" x="2" y="2" width="356" height="56" rx="10"/>
+  <text x="180" y="25">镜头准备</text>
+  <text x="180" y="47" class="detail">确认故事、分镜与画风，审核镜头计划</text>
+  <path class="wire" d="M180 58V84" marker-end="url(#arrow)"/>
+  <path class="wire" d="M180 71H67Q58 71 58 80V84" marker-end="url(#arrow)"/>
+  <path class="wire" d="M180 71H293Q302 71 302 80V84" marker-end="url(#arrow)"/>
+  <!-- 逐镜制作 -->
+  <rect class="blue" x="2" y="88" width="112" height="84" rx="10"/>
+  <text x="58" y="114" class="blueText">直接绘制</text>
+  <text x="58" y="139" class="detail">绘制并校验</text>
+  <text x="58" y="160" class="detail">首尾帧</text>
+  <rect class="blue" x="124" y="88" width="112" height="84" rx="10"/>
+  <text x="180" y="114" class="blueText">三维辅助</text>
+  <text x="180" y="139" class="detail">确认机位后</text>
+  <text x="180" y="160" class="detail">绘制首尾帧</text>
+  <rect class="teal" x="246" y="88" width="112" height="84" rx="10"/>
+  <text x="302" y="114" class="greenText">三维渲染</text>
+  <text x="302" y="139" class="detail">确认机位后</text>
+  <text x="302" y="160" class="detail">渲染序列</text>
+  <path class="wire" d="M58 172V179Q58 187 66 187H172Q180 187 180 179V172"/>
+  <path class="wire" d="M119 187V198" marker-end="url(#arrow)"/>
+  <path class="wire" d="M302 172V198" marker-end="url(#arrow)"/>
+  <rect class="blue" x="2" y="202" width="234" height="62" rx="10"/>
+  <text x="119" y="227" class="blueText small">审稿、报价与逐镜批准</text>
+  <text x="119" y="250" class="detail">Seedance / Gemini Omni</text>
+  <rect class="teal" x="246" y="202" width="112" height="62" rx="10"/>
+  <text x="302" y="227" class="greenText">FFV1</text>
+  <text x="302" y="250" class="detail">无损片段</text>
+  <path class="wire" d="M119 264V271Q119 279 127 279H294Q302 279 302 271V264"/>
+  <path class="wire" d="M180 279V290" marker-end="url(#arrow)"/>
+  <rect class="output" x="2" y="294" width="356" height="56" rx="10"/>
+  <text x="180" y="317" class="light">无损后期与交付</text>
+  <text x="180" y="339" class="pale">调色、剪辑、混音与成片复核</text>
+</svg>

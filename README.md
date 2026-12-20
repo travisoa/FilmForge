@@ -17,48 +17,14 @@
 
 ## 架构与工作流程
 
-```mermaid
-flowchart TD
-  subgraph Prep["1. 前期策划与门禁"]
-    Story["立项与逐镜剧本 (film.py / 01_story)"] --> StoryGate{"独立审稿 + 故事确认"}
-    StoryGate --> Board["分镜表、色表与色块草图 (sketch.py / 02_storyboard)"]
-    Board --> BoardGate{"独立审核 + 分镜确认"}
-    BoardGate --> Style["画风样帧 (codex_image.py / 03_style)"]
-    Style --> StyleGate{"画风确认 (含可选三维渲染样帧)"}
-  end
+<p align="center">
+  <picture>
+    <source media="(max-width: 740px)" srcset="docs/workflow-mobile.svg">
+    <img src="docs/workflow.svg" alt="三条镜头路线汇入无损后期。直接绘制和三维辅助绘制需要逐镜批准后生成视频，三维整段渲染直接进入后期。">
+  </picture>
+</p>
 
-  StyleGate --> Designs["角色与固定道具设定"] --> ShotPlan["逐镜计划审核 (04_shots/Sxx/plan.md)"]
-
-  subgraph Routes["2. 逐镜制作（三条路线可按镜混用）"]
-    ShotPlan -->|直接绘制路线| Draw2D["Codex 绘制与图像校验 (frames.py → first/last.png)"]
-
-    ShotPlan -->|三维路线| Freeze["片内冻结资产与三维场景准备 (sets/_lib & 布景/轨迹)"]
-    AssetLib["配套库 3D_Modelling (通用模型 / 模板 / 三维工具)"] -.->|整包复制与哈希校验| Freeze
-    Freeze --> Previs["Three.js 实时调镜与着色 / Blender 预演"]
-    Previs --> CamConfirm{"确认机位与画面方案 (3d/vN/choice.json)"}
-    CamConfirm -->|直接导出或同步至 Blender 渲染| Render3D["Three.js 或 Blender 新版本出图 (3d/vN/)"]
-
-    Render3D -->|三维辅助路线| RefOut["导出起止参考图 (ref-first/last.png)"]
-    RefOut -->|作为 --ref 传入| Draw2D
-
-    Render3D -->|整段渲染路线| FullRender["逐帧 PNG → FFV1 无损片段 (clip.mkv)"]
-  end
-
-  subgraph GenGate["3. 视频生成网关"]
-    Draw2D --> PromptReview["编写 prompt.txt + 跨模型审稿哈希绑定 (review.py shot)"]
-    PromptReview --> QuoteApprove{"单镜报价与逐笔批准 (video_gen.py)"}
-    QuoteApprove --> VideoAPI["Seedance / Gemini Omni 生成片段 (takes/ & ledger.jsonl)"]
-  end
-
-  subgraph Post["4. 无损后期与交付"]
-    VideoAPI --> Ingest["单镜修复与 FFV1 RGB 无损导入 (post.py ingest)"]
-    FullRender --> Ingest
-    Ingest --> Edit["分段调色与时间线转场拼接 (grade / assemble → 粗剪.mkv)"]
-    Audio["本地合成配乐 (music.py) + TTS 旁白 / 同期声"] --> Deliver
-    Edit --> Deliver["1080p BT.709 放大混音交付 (deliver 本地 Lanczos 或 Colab --sr)"]
-    Deliver --> FinalCheck["EDL 切点前后帧抽检 + 独立成片复核 (06_delivery/)"]
-  end
-```
+[查看完整流程图及各阶段脚本](docs/workflow.md)
 
 ### 四阶段推进机制
 
@@ -307,7 +273,7 @@ gemini-api tts "甲: 准备好了吗？ 乙: 出发吧！" --multi-speaker "甲=
 .venv/bin/python -m unittest discover -s tests
 ```
 
-仓库使用文件白名单。公开示例中的媒体仅限《御剑飞行》成片与封面。其他影片、角色资料、任务账本和本地输出均应留在 `films/`、`characters/` 与 `output/` 等忽略目录。
+仓库使用文件白名单。除文档流程图外，公开示例中的媒体仅限《御剑飞行》成片与封面。其他影片、角色资料、任务账本和本地输出均应留在 `films/`、`characters/` 与 `output/` 等忽略目录。
 
 排查问题时，请用虚构数据复现。任务响应、签名下载地址、审稿报告、用户确认原话、终端日志和带场景的 HTML 均可能含私人信息或作品内容，不要原样附在 Issue、提交或示例里。
 
