@@ -589,7 +589,7 @@ def latest_task(sd: Path) -> str | None:
 
 
 def download(url: str, dst: Path) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "video-creation/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "FilmForge/1.0"})
     with urllib.request.urlopen(req, timeout=600) as r, open(dst, "wb") as f:
         while True:
             chunk = r.read(1 << 20)

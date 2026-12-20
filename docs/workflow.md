@@ -18,7 +18,7 @@ flowchart TD
     ShotPlan -->|直接绘制路线| Draw2D["Codex 绘制与图像校验 (frames.py → first/last.png)"]
 
     ShotPlan -->|三维路线| Freeze["片内冻结资产与三维场景准备 (sets/_lib & 布景/轨迹)"]
-    AssetLib["配套库 3D_Modelling (通用模型 / 模板 / 三维工具)"] -.->|整包复制与哈希校验| Freeze
+    AssetLib["配套库 FormForge (通用模型 / 模板 / 三维工具)"] -.->|整包复制与哈希校验| Freeze
     Freeze --> Previs["Three.js 实时调镜与着色 / Blender 预演"]
     Previs --> CamConfirm{"确认机位与画面方案 (3d/vN/choice.json)"}
     CamConfirm -->|直接导出或同步至 Blender 渲染| Render3D["Three.js 或 Blender 新版本出图 (3d/vN/)"]

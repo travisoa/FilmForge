@@ -1,4 +1,4 @@
-# Video_creation
+# FilmForge
 
 短片分镜、视频生成与无损后期处理工具集。项目通过 Python 脚本与 FFmpeg 管理从剧本、分镜草图、首尾帧绘制到视频生成与成片交付的流程，支持由 Claude Code 或 Codex 按阶段驱动，也可按镜头灵活选用 Three.js 或 Blender 完成三维预演、参考图导出与整段渲染。
 
@@ -43,7 +43,7 @@
 
 | 模块 | 承担内容与适用场景 | 输入数据 | 产出与落盘位置 | 版本与工程约定 |
 | --- | --- | --- | --- | --- |
-| **配套库 `3D_Modelling`** | 维护跨片复用的通用三维模型、布景/灯光模板、机位运镜预设，以及 Three.js / Blender 协作工具 | 通用资产源文件与运镜模板 | 通过 `video` 验收的资产发布包 | 影片工程不直接外链该仓库，先整包复制冻结至片内 `sets/_lib/`，保证历史镜头可独立复现 |
+| **配套库 `FormForge`** | 维护跨片复用的通用三维模型、布景/灯光模板、机位运镜预设，以及 Three.js / Blender 协作工具 | 通用资产源文件与运镜模板 | 通过 `video` 验收的资产发布包 | 影片工程不直接外链该仓库，先整包复制冻结至片内 `sets/_lib/`，保证历史镜头可独立复现 |
 | **Three.js（实时三维与渲染）** | 浏览器实时交互调镜与动态切点对照；可配置实时材质/着色/后处理，**直接导出构图/深度/线框参考图，或在实时画面满足画风要求时直接输出整段帧序列**；也可将确认后的相机参数同步给 Blender | 片内冻结的 GLB/场景资产、相机轨迹与着色参数 | 确认记录 `choice.json`、参数 `params.json`；可选直接产出样帧、参考帧（`ref-*.png`）或渲染序列（`frames/` → `clip.mkv`） | 方案确认后写入新建的 `3d/vN/` 版本目录，不覆盖旧版本与镜头根目录正式帧 |
 | **Blender（离线场景与高精度渲染）** | 片内 `.blend` 资产相对路径链接、复杂程序化材质/修改器/骨骼约束管理、几何碰撞校验，以及 Cycles 物理光追、光学采样级大光圈移焦（DoF）与 Freestyle / Line Art 矢量描线渲染 | `sets/_lib/` 冻结资产、原生或由 Three.js 同步的相机参数、`film.json` / `timeline.json` 规格 | 画风样帧（`03_style/samples/`）、布景与镜头工程（`sets/`、`04_shots/Sxx/3d/vN/`）、参考图或整帧序列 | 每次调参新建 `v2`、`v3` 版本目录；适合对全局光照、接触阴影、复杂移焦或二维卡通描线要求较高的镜头 |
 
@@ -57,7 +57,7 @@
 ## 目录结构
 
 ```text
-Video_creation/
+FilmForge/
 ├── AGENTS.md              # 代理工作流规范、阶段约束与三维交接细则
 ├── CLAUDE.md              # Claude Code 补充说明（引入 AGENTS.md）
 ├── requirements.txt       # Python 依赖（Pillow、NumPy）
@@ -131,7 +131,7 @@ python3 -m venv .venv
   - **云端超分**：安装 `google-colab-cli`（`uv tool install google-colab-cli`），首次在终端运行 `colab usage` 完成授权，供 `post.py deliver --sr` 调用 Real-ESRGAN 动画超分模型。
   - **三维制作**（均不写入本项目 `requirements.txt`）：
     - **Blender**：安装 Blender（两件配套模型的完整构建锁定 5.3.1），供命令行无头批处理（macOS 默认读取 `/Applications/Blender.app/Contents/MacOS/Blender`，也可通过 `BLENDER` 指定）及离线渲染。
-    - **Three.js 工具链**：依赖（`three`、`vite`、`playwright` 等）由配套仓库 [3D_Modelling](https://github.com/travisoa/3D_Modelling_public) 的 `package.json` 统一锁定，本项目无需安装 Node 依赖；首次使用时在配套仓库根目录执行 `npm ci`。
+    - **Three.js 工具链**：依赖（`three`、`vite`、`playwright` 等）由配套仓库 [FormForge](https://github.com/travisoa/FormForge) 的 `package.json` 统一锁定，本项目无需安装 Node 依赖；首次使用时在配套仓库根目录执行 `npm ci`。
     - **Blender MCP（可选）**：供编码代理交互式检查 `.blend` 场景与数据块。通过 `uv` 独立安装 Blender Lab 官方服务端（需指定 `subdirectory=mcp`，避免误装 PyPI 同名第三方包），并在 Blender 中安装启用官方 `mcp` 扩展（监听 `127.0.0.1:9876`）后注册至代理的 MCP 配置：
       ```bash
       uv tool install --python 3.13 'git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp'
