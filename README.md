@@ -4,9 +4,16 @@
 
 [![《御剑飞行》片中，白鹤飞过群山](examples/sword-flight/cover.jpg)](examples/sword-flight/README.md)
 
-**《御剑飞行》**　[看 26 秒成片](examples/sword-flight/sword-flight.mp4)　·　[拆解五个镜头、检查切点、合成配乐](examples/sword-flight/README.md)
+**《御剑飞行》**：[看 26 秒成片](examples/sword-flight/sword-flight.mp4) · [拆解五个镜头、检查切点、合成配乐](examples/sword-flight/README.md)
 
 首次使用可先运行[4 秒离线示例](tests/examples/README.md)，用两张色块草图验证分镜、试算、剪辑、配乐与切点检查。无需登录或配置 API 密钥。
+
+### 媒体与输出规格
+
+- **画幅支持**：Seedance（`mini` / `2.0` / `2.5`）支持 `16:9`、`9:16`、`4:3`、`3:4`、`1:1`、`21:9`（宽高比随首帧自适应）；Gemini `omni` 支持 `16:9` 与 `9:16`。
+- **画面与色彩管线**：默认以 `720p`、`24 fps` 生成或渲染单镜 → 后期统一解码为 **FFV1 无损 RGB** 中间件（`.mkv`）执行裁剪、调色与运动模糊转场 → 最终放大（本地 Lanczos 或 Colab Real-ESRGAN `--sr`）交付 **1080p BT.709 H.264 MP4**（横屏 `1920×1080`，竖屏 `1080×1920`）。
+- **音频与配乐管线**：`48 kHz` 立体声多轨混音，支持按剪辑表对齐保留原片同期声（`--clip-audio`）、叠加云端 TTS 旁白/双人对白（`minimax-tts`、`azure-tts`、`gemini-api tts`），以及通过 `music.py` 按乐谱 JSON 在本地合成配乐。
+- **质量与成本门禁**：内置故事与画风双阶段确认锁、跨模型隔离沙箱审稿（SHA-256 哈希绑定）、单片预算上限（`budget_yuan`）与逐笔审批账本（`ledger.jsonl`）。
 
 ## 架构与工作流程
 
@@ -74,7 +81,7 @@ flowchart TD
 | **Three.js（实时三维与渲染）** | 浏览器实时交互调镜与动态切点对照；可配置实时材质/着色/后处理，**直接导出构图/深度/线框参考图，或在实时画面满足画风要求时直接输出整段帧序列**；也可将确认后的相机参数同步给 Blender | 片内冻结的 GLB/场景资产、相机轨迹与着色参数 | 确认记录 `choice.json`、参数 `params.json`；可选直接产出样帧、参考帧（`ref-*.png`）或渲染序列（`frames/` → `clip.mkv`） | 方案确认后写入新建的 `3d/vN/` 版本目录，不覆盖旧版本与镜头根目录正式帧 |
 | **Blender（离线场景与高精度渲染）** | 片内 `.blend` 资产相对路径链接、复杂程序化材质/修改器/骨骼约束管理、几何碰撞校验，以及 Cycles 物理光追、光学采样级大光圈移焦（DoF）与 Freestyle / Line Art 矢量描线渲染 | `sets/_lib/` 冻结资产、原生或由 Three.js 同步的相机参数、`film.json` / `timeline.json` 规格 | 画风样帧（`03_style/samples/`）、布景与镜头工程（`sets/`、`04_shots/Sxx/3d/vN/`）、参考图或整帧序列 | 每次调参新建 `v2`、`v3` 版本目录；适合对全局光照、接触阴影、复杂移焦或二维卡通描线要求较高的镜头 |
 
-**现有工具的适用范围**　配套库提供参数化模型、六类 Blender 运镜和 Three.js 刚体镜头预演。实时调镜、深度与线框通道、正式镜头回写或整段渲染需按场景适配。`film.py status` 统计 `takes/*.mp4`，本地三维版本见 `plan.md` 与时间线。
+**现有工具的适用范围**：配套库提供参数化模型、六类 Blender 运镜和 Three.js 刚体镜头预演。实时调镜、深度与线框通道、正式镜头回写或整段渲染需按场景适配。`film.py status` 统计 `takes/*.mp4`，本地三维版本见 `plan.md` 与时间线。
 
 三维产物按以下两种方式接入主流程。
 
@@ -100,7 +107,32 @@ Video_creation/
 └── output/                # [本地] 临时试听、试验输出与联调产物（不入库）
 ```
 
+单部短片在 `films/<片名>/` 下的标准工程结构（可复制的最小 JSON 配置见 [tests/examples/](tests/examples/README.md)）：
+
+```text
+films/<片名>/
+├── film.json              # 片长、画幅、预算上限（budget_yuan）、默认模型与 story/style 确认状态
+├── 我的要求.md             # 创作要求汇总记录
+├── 审核记录.md             # 阶段确认、审稿结论与超分积分记录
+├── ledger.jsonl           # 视频生成任务与费用账本（按行追加）
+├── 01_story/              # 逐镜故事与独立故事审核报告（故事_v1.md …）
+├── 02_storyboard/         # 分镜表.md、色表.md、sketch.json 及 sketches/ 彩色/黑白总表
+├── 03_style/              # 画风.md、samples/ 样帧、characters/ 角色与固定道具设定图
+├── 04_shots/Sxx/          # 单镜目录：plan.md、first.png、last.png、prompt.txt、review.json、takes/
+│   └── 3d/v1/             # [可选] 三维镜头工程、params.json、choice.json、参考帧或渲染序列
+├── sets/                  # [可选] _lib/<id>/<版本>/ 只读冻结资产与 <场景名>/v1/ 共用布景
+├── 05_post/               # FFV1 无损单镜 Sxx.mkv、timeline.json、粗剪.mkv、粗剪.edl.json 及音轨
+└── 06_delivery/           # 1080p 成片_v1.mp4、切点检查帧表、复核.md 与总结.md
+```
+
 ## 环境与安装
+
+### 系统与硬件要求
+
+- **操作系统**：优先支持 **macOS**（默认集成 `security` 系统钥匙串读取凭证、系统自带中文字体渲染草图标签、`/Applications/Blender.app` 默认路径）。在 Linux 环境下运行需通过环境变量传入 API 密钥与 `BLENDER` 可执行路径，并安装中文字体以确保 `sketch.py` 标签正常渲染。
+- **硬件与 GPU 边界**：
+  - **纯二维首尾帧路线**：无需本地独立显卡（4 核 CPU / 8 GB 内存即可完成草图渲染、FFV1 无损剪辑与本地配乐合成；生图、视频生成及可选 `--sr` 超分均在云端执行）。
+  - **本地三维预演与渲染路线**：运行 Three.js WebGL 2 实时调镜或 Blender Cycles 离线整段渲染时，建议使用 Apple Silicon 或具备独立显存的 GPU，内存推荐 16 GB+。
 
 ### 基础依赖
 
@@ -117,7 +149,7 @@ python3 -m venv .venv
 
 按制作路线选配工具。凭证只放在环境变量或系统钥匙串，项目不自动加载 `.env`。可查阅[变量清单](.env.example)。[环境配置示例](tests/examples/README.md#环境配置示例)列出了变量名与本机配置方式。
 
-**外部服务接收哪些内容**　生图与审稿会将提示词、送审材料或参考图交给对应 CLI，自动回退可能把同一批材料发送给另一家服务。若材料仅允许交给指定审稿方，请用 `review.py … --by codex` 或 `--by claude`。付费视频提交会上传首尾帧和提示词，云端配音发送文案，Colab 超分会上传画面。使用前请确认素材可以交给对应服务。
+**外部服务接收哪些内容**：生图与审稿会将提示词、送审材料或参考图交给对应 CLI，自动回退可能把同一批材料发送给另一家服务。若材料仅允许交给指定审稿方，请用 `review.py … --by codex` 或 `--by claude`。付费视频提交会上传首尾帧和提示词，云端配音发送文案，Colab 超分会上传画面。使用前请确认素材可以交给对应服务。
 
 - **绘图与审稿代理**
   - `codex`：用于绘制画风样帧、角色设定图及镜头首尾帧（需登录并开启 `image_generation`），同时可作为交叉审稿方。
@@ -133,7 +165,7 @@ python3 -m venv .venv
   - **云端超分**：安装 `google-colab-cli`（`uv tool install google-colab-cli`），首次在终端运行 `colab usage` 完成授权，供 `post.py deliver --sr` 调用 Real-ESRGAN 动画超分模型。
   - **三维制作**（均不写入本项目 `requirements.txt`）：
     - **Blender**：安装 Blender（两件配套模型的完整构建锁定 5.3.1），供命令行无头批处理（macOS 默认读取 `/Applications/Blender.app/Contents/MacOS/Blender`，也可通过 `BLENDER` 指定）及离线渲染。
-    - **Three.js 工具链**：依赖（`three`、`vite`、`playwright` 等）由相邻配套仓库 `3D_Modelling` 的 `package.json` 统一锁定，本项目无需安装 Node 依赖；首次使用时在 `../3D_Modelling` 目录执行 `npm ci`。
+    - **Three.js 工具链**：依赖（`three`、`vite`、`playwright` 等）由配套仓库 [3D_Modelling](https://github.com/travisoa/3D_Modelling_public) 的 `package.json` 统一锁定，本项目无需安装 Node 依赖；首次使用时在配套仓库根目录执行 `npm ci`。
     - **Blender MCP（可选）**：供编码代理交互式检查 `.blend` 场景与数据块。通过 `uv` 独立安装 Blender Lab 官方服务端（需指定 `subdirectory=mcp`，避免误装 PyPI 同名第三方包），并在 Blender 中安装启用官方 `mcp` 扩展（监听 `127.0.0.1:9876`）后注册至代理的 MCP 配置：
       ```bash
       uv tool install --python 3.13 'git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp'
@@ -144,6 +176,29 @@ python3 -m venv .venv
 ```bash
 .venv/bin/python scripts/check_env.py
 ```
+
+## 快速开始
+
+### 方式一：离线零配置体验
+
+不配置任何云端 API 密钥时，可直接跑通包含色块分镜、费用试算、无损叠化拼接、合成配乐与切点抽检的 4 秒样片：
+
+```bash
+.venv/bin/python tests/examples/run.py
+```
+
+### 方式二：编码代理驱动制作（推荐）
+
+在仓库根目录启动 `claude`（Claude Code）或 `codex`，会话会自动加载 [AGENTS.md](AGENTS.md) / [CLAUDE.md](CLAUDE.md)。可直接参照 [prompts/00_开工.md](prompts/00_开工.md) 发送立项需求，例如：
+
+```text
+请担任本片导演，按 AGENTS.md 流程制作一支 30 秒、16:9 的短片：
+主题是一盏老台灯每天陪主人加班，今晚它第一次在十点前被关掉。
+主色调暖黄与深蓝，本地合成配乐，无对白、无字幕；默认模型用 mini，总预算 30 元。
+先做环境自检并初始化影片目录，每个阶段和每笔付费生成前停下来等我确认。
+```
+
+代理将按阶段推进，并在以下四个节点暂停等待人工确认：**① 确认逐镜剧本 → ② 确认分镜草图与画风样帧 → ③ 确认三维调镜方案（若启用三维路线）→ ④ 逐镜核对审核结论并批准单镜生成报价**；成片输出后由人工最终核验连续动态与音频听感。
 
 ## 脚本与常用命令
 
@@ -216,6 +271,21 @@ gemini-api tts "甲: 准备好了吗？ 乙: 出发吧！" --multi-speaker "甲=
 
 如需 Colab GPU 超分，先告知预计积分消耗，取得用户同意后再给上面的 `deliver` 命令追加 `--sr --sr-gpu T4`，保留所需的 `--add` 音轨。首次计算会上传画面，缓存命中时可在本地复用。
 
+`05_post/timeline.json` 转场配置示例（未指定 `in` 时默认为硬切 `cut`；`push-left`、`push-right` 与 `wipe` 默认启用半帧快门运动模糊 `blur: 12`）：
+
+```json
+{
+  "fps": 24,
+  "size": [1280, 720],
+  "clips": [
+    { "file": "S01.mkv" },
+    { "file": "S02.mkv", "in": { "type": "dissolve", "frames": 8 } },
+    { "file": "S03.mkv", "in": { "type": "push-left", "frames": 10, "blur": 12 } },
+    { "file": "S04.mkv", "in": { "type": "wipe", "frames": 12, "color": "#1d3557", "blur": 12 } }
+  ]
+}
+```
+
 ## 视频模型参数
 
 项目脚本默认采用首尾帧双图模式提交生成，同一影片可按镜头混用不同模型，费用统一记入片内 `ledger.jsonl`（美元账单按配置汇率折算为人民币计入 `budget_yuan`）。
@@ -240,6 +310,17 @@ gemini-api tts "甲: 准备好了吗？ 乙: 出发吧！" --multi-speaker "甲=
 仓库使用文件白名单。公开示例中的媒体仅限《御剑飞行》成片与封面。其他影片、角色资料、任务账本和本地输出均应留在 `films/`、`characters/` 与 `output/` 等忽略目录。
 
 排查问题时，请用虚构数据复现。任务响应、签名下载地址、审稿报告、用户确认原话、终端日志和带场景的 HTML 均可能含私人信息或作品内容，不要原样附在 Issue、提交或示例里。
+
+## 常见问题
+
+- **`video_gen.py submit` 提示未通过审核或要求重审**
+  提交预检会校验 `prompt.txt`、`first.png`、`last.png` 的 SHA-256 哈希与 `review.json` 完全一致。若审稿通过后修改过任一文件，或跨服务商切换了目标模型（如从火山方舟 `mini` 切换至 Gemini `omni`），须重新执行 `review.py shot`（或子代理审核后用 `video_gen.py review` 登记）再报价提交。
+- **Omni 提交超时，账本出现 `unknown-omni-*` 预估记录**
+  提交超时或未收到任务 ID 时，脚本会写入 `unknown` 状态占位记录冻结对应预算，防止盲目重提导致超支。请先在 Google AI Studio 核查实际请求记录：若任务已创建，执行 `video_gen.py wait <镜头目录> <任务ID>` 恢复轮询，并用 `video_gen.py void <镜头目录> <占位ID> --note "核实依据"` 作废占位；若确认未创建任务且未产生扣费，直接执行 `void` 释放冻结预算。
+- **Colab `--sr` 超分返回退出码 `3` 或进程意外中断**
+  当检测到 Colab 余额低于 `2 CCU` 时脚本拒绝新开实例并返回退出码 `3`，去掉 `--sr` 即可回退至本地 Lanczos 1080p 交付。正常结束或报错时脚本会自动关机；若本地进程被强行终止（如 `SIGKILL`），请立即在终端执行 `colab stop -s <会话名>` 停止云端实例，避免继续扣减计算单元。
+- **`gemini-api tts --multi-speaker` 报错 `the text has no speaker label`**
+  多角色对话文本中的说话人名称必须与 `--multi-speaker "甲=Kore,乙=Puck"` 中的键名一致，且名称后须使用**英文半角冒号**（`甲: 台词`）；使用中文全角冒号（`甲：`）会触发该错误。
 
 ## 许可
 
