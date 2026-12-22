@@ -10,22 +10,55 @@
   python colab_sr_job.py 输入.mkv 输出.mkv --size 1920x1080 --frames 624 [--model animevideov3]
 """
 import argparse
+import hashlib
 import json
-import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
+from pathlib import Path
+from typing import NamedTuple
 
-import torch
-import torch.nn.functional as F
+
+class ModelSpec(NamedTuple):
+    url: str
+    sha256: str
+    batch: int
+
 
 MODELS = {
-    # 名字: (权重地址, 一次处理几帧)
-    "animevideov3": ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth", 4),
-    "x4plus_anime": ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth", 2),
+    # 按上游发行文件固定校验值，更新权重时连同版本地址一起核对。
+    "animevideov3": ModelSpec(
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
+        "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d", 4),
+    "x4plus_anime": ModelSpec(
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
+        "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da", 2),
 }
 MARK_LOSSLESS = "vc-lossless-rgb"
+
+
+def verified_weights(name: str, folder=Path("/content")) -> Path:
+    """远程脚本独立运行。缓存与新下载文件都在交给模型加载器之前核验。"""
+    spec = MODELS[name]
+    target = folder / f"{name}.pth"
+
+    def matches(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest() == spec.sha256
+
+    if target.is_file() and matches(target):
+        return target
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        part = Path(tmp) / target.name
+        with urllib.request.urlopen(spec.url, timeout=60) as response, part.open("wb") as out:
+            shutil.copyfileobj(response, out)
+        if not matches(part):
+            sys.exit(f"{name} 权重 SHA-256 校验失败，已停止加载，请核对官方发行文件")
+        part.replace(target)
+    return target
 
 
 def probe(path):
@@ -37,6 +70,7 @@ def probe(path):
 
 
 def gaussian(sigma: float, channels: int, device):
+    import torch
     r = int(3 * sigma)
     t = torch.arange(-r, r + 1, device=device, dtype=torch.float32)
     k = torch.exp(-0.5 * (t / sigma) ** 2)
@@ -45,6 +79,7 @@ def gaussian(sigma: float, channels: int, device):
 
 def blur(a, k, r):
     """可分离高斯模糊，边缘反射。a 为 N×C×H×W。"""
+    import torch.nn.functional as F
     c = a.shape[1]
     a = F.conv2d(F.pad(a, (r, r, 0, 0), mode="reflect"), k, groups=c)
     return F.conv2d(F.pad(a, (0, 0, r, r), mode="reflect"), k.transpose(2, 3).contiguous(), groups=c)
@@ -61,13 +96,13 @@ def main():
     a = ap.parse_args()
 
     t0 = time.time()
+    wpath = verified_weights(a.model)
+    import torch
+    import torch.nn.functional as F
     from spandrel import ModelLoader
 
-    url, batch = MODELS[a.model]
-    wpath = f"/content/{a.model}.pth"
-    if not os.path.exists(wpath):
-        urllib.request.urlretrieve(url, wpath)
-    model = ModelLoader().load_from_file(wpath).cuda().eval()
+    batch = MODELS[a.model].batch
+    model = ModelLoader().load_from_file(str(wpath)).cuda().eval()
     half = model.supports_half
     if half:
         model.model.half()

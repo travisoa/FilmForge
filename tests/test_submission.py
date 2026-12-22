@@ -63,6 +63,58 @@ class SubmissionTests(unittest.TestCase):
                     film.cmd_new(argparse.Namespace(name="invalid", budget=value))
             self.assertFalse((self.root / "invalid").exists())
 
+    def test_invalid_ratio_rejected_before_creating_film(self):
+        with patch.object(film, "FILMS", self.root):
+            for ratio in ("0:9", "9:0", "16x9"):
+                with self.subTest(ratio=ratio), self.assertRaises(SystemExit):
+                    film.cmd_new(argparse.Namespace(name="invalid", budget=0, model="mini", ratio=ratio))
+            self.assertFalse((self.root / "invalid").exists())
+
+    def test_supported_frame_sizes_match_offline_video_quote(self):
+        for ratio, size in video_gen.CFG["dimensions"]["2.0"]["720p"].items():
+            with self.subTest(ratio=ratio):
+                save_json(self.root / "film.json", {"budget_yuan": 100, "ratio": ratio})
+                Image.new("RGB", tuple(size)).save(self.shot / "first.png")
+                _, _, quoted_ratio, quote = video_gen.cmd_quote(self.args, quiet=True)
+                self.assertEqual((quoted_ratio, [quote["width"], quote["height"]]), (ratio, size))
+        self.http.assert_not_called()
+
+    def test_model_required_when_creating_film(self):
+        with patch.object(film, "FILMS", self.root):
+            # CLI 未传 --model 时直接由 argparse 拦截，不会默认落到 mini
+            with patch.object(sys, "argv", ["film.py", "new", "no_model_cli", "--length", "30", "--budget", "50"]):
+                with self.assertRaises(SystemExit) as exc:
+                    film.main()
+                self.assertEqual(exc.exception.code, 2)
+            self.assertFalse((self.root / "no_model_cli").exists())
+
+            # 直接调用 cmd_new 缺省或为空模型时同样拦截
+            for bad_model in (None, "", "unknown"):
+                with self.subTest(model=bad_model), self.assertRaises(SystemExit) as exc:
+                    ns = argparse.Namespace(name="no_model_fn", length=30, ratio="16:9", budget=50,
+                                            music="无", subtitles="无", model=bad_model)
+                    film.cmd_new(ns)
+                self.assertEqual(exc.exception.code, 2)
+            self.assertFalse((self.root / "no_model_fn").exists())
+
+            # 显式传入 --model 时正常创建并写入 film.json 与 我的要求.md
+            with patch.object(sys, "argv", ["film.py", "new", "with_omni", "--length", "24",
+                                            "--ratio", "16:9", "--budget", "40", "--model", "omni"]):
+                film.main()
+            self.assertEqual(load_json(self.root / "with_omni" / "film.json")["default_model"], "omni")
+            self.assertIn("视频模型：omni", (self.root / "with_omni" / "我的要求.md").read_text(encoding="utf-8"))
+
+    def test_startup_prompt_lists_each_configured_video_model(self):
+        prompt = Path(__file__).resolve().parents[1] / "prompts" / "00_开工.md"
+        rows = [line.strip() for line in prompt.read_text(encoding="utf-8").splitlines()]
+        for alias in film.video_models():
+            with self.subTest(model=alias):
+                options = [row for row in rows if row.startswith(f"- `{alias}`")]
+                self.assertEqual(len(options), 1)
+                lo, hi = video_gen.model_info(alias)["duration"]
+                self.assertIn(f"{lo}–{hi} 秒", options[0])
+                self.assertIn("/秒", options[0])
+
     def test_pending_and_completed_charges_count_together(self):
         ledger_append(self.root, {"task_id": "a", "status": "succeeded", "cost_yuan": 1})
         ledger_append(self.root, {"task_id": "b", "status": "submitted", "estimate_yuan": 2})
@@ -144,7 +196,16 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(spent_yuan(self.root), (0.0, est_yuan))
         self.assertEqual(len(list((self.shot / "tasks").glob("*.uncertain.json"))), 1)
 
-        # 2) 提交超时(>180s)同样写 unknown 冻结第二笔预估，防止预算漏算和盲目重提
+        # 同一笔不能直接重提，即使整片剩余预算够用。
+        with patch.object(video_gen, "gemini_cli") as gcli, self.assertRaises(SystemExit) as exc:
+            video_gen.cmd_submit(self.args)
+        self.assertEqual(exc.exception.code, 2)
+        gcli.assert_not_called()
+        self.assertEqual(spent_yuan(self.root), (0, est_yuan))
+
+        # 2) 不同材料通过审核后独立提交，超时同样冻结第二笔预估。
+        (self.shot / "prompt.txt").write_text("第二版测试镜头", encoding="utf-8")
+        video_gen.register_review(self.shot, "通过")
         with patch.object(video_gen, "gemini_cli",
                           side_effect=subprocess.TimeoutExpired(cmd=["gemini-api"], timeout=180)):
             with self.assertRaises(SystemExit) as exc:

@@ -26,8 +26,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import die, find_film_dir, load_json, log_decision, need, now, rel, save_json, sha256, versioned  # noqa: E402
+from remote.colab_sr_job import MODELS  # noqa: E402
 
-MODELS = ("animevideov3", "x4plus_anime")   # 动画视频专用轻量模型（默认）/ 较重的动画图片模型
+SPANDREL_VERSION = "0.4.2"
 GPUS = ("T4", "L4", "A100", "G4", "H100")
 MIN_BALANCE = 2.0                            # 余额低于这个数就不开机
 EXIT_NO_CREDIT = 3
@@ -283,7 +284,7 @@ def upscale(src: str | Path, rgb_filter: str, frames: int, size: tuple[int, int]
             upload_file(session, transport, "/content/in.mkv", tmp)
             transport.unlink()
             run_step("上传任务脚本", "upload", "-s", session, str(REMOTE_JOB), "/content/colab_sr_job.py", timeout=120)
-            run_step("安装 spandrel", "install", "-s", session, "spandrel", timeout=600)
+            run_step("安装 spandrel", "install", "-s", session, f"spandrel=={SPANDREL_VERSION}", timeout=600)
             # 超时按每秒 0.5 帧估，宁宽勿紧；只为防止卡死时一直扣积分
             run_job(session, job, deadline_s=600 + frames * 2)
             download_file(session, "/content/out.mkv", part, tmp)
@@ -302,7 +303,7 @@ def upscale(src: str | Path, rgb_filter: str, frames: int, size: tuple[int, int]
     cost = round(rate * minutes / 60, 2) if rate else None
     save_json(out.with_suffix(".json"), {
         "source": rel(src), "source_sha256": digest, "model": model, "size": list(size), "frames": frames,
-        "version": SR_VERSION,
+        "version": SR_VERSION, "weights_sha256": MODELS[model].sha256, "spandrel_version": SPANDREL_VERSION,
         "gpu": used, "time": now(), "minutes": round(minutes, 1), "rate_per_hr": rate,
         "est_units": cost, "balance_before": bal,
     })

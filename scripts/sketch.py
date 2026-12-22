@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""分镜色块草图：每个镜头一张 1920×1080，标出 38% / 62% 构图线，拼成总表和黑白总表。
+"""分镜色块草图：按影片画幅绘制 1080p 单镜草图，标出 38% / 62% 构图线，拼成总表和黑白总表。
 
   sketch.py films/片名/02_storyboard/sketch.json [-o films/片名/02_storyboard/sketches]
 
@@ -34,9 +34,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import cjk_font, die, rel, versioned  # noqa: E402
-
-W, H = 1920, 1080
+from common import cjk_font, die, film_ratio, frame_size, parse_ratio, rel, versioned  # noqa: E402
 
 
 def hex_rgb(s: str) -> tuple[int, int, int]:
@@ -59,7 +57,8 @@ def pct(v, full):
     return v / 100 * full
 
 
-def draw_shot(shot: dict) -> tuple[Image.Image, list[str]]:
+def draw_shot(shot: dict, size=(1920, 1080)) -> tuple[Image.Image, list[str]]:
+    W, H = size
     im = Image.new("RGB", (W, H))
     d = ImageDraw.Draw(im)
     bg = shot.get("bg", "#808080")
@@ -114,12 +113,17 @@ def draw_shot(shot: dict) -> tuple[Image.Image, list[str]]:
             d.line([(x, H * fy), (x + 20, H * fy)], fill=(0, 200, 200), width=2)
     head = f"{shot.get('id', '')}  {shot.get('title', '')}"
     d.rectangle((0, H - 70, W, H), fill=(0, 0, 0))
-    d.text((20, H - 60), f"{head}　|　{shot.get('note', '')}", fill=(255, 255, 255), font=font)
+    caption = f"{head}　|　{shot.get('note', '')}"
+    width = d.textbbox((0, 0), caption, font=font)[2]
+    if width > W - 40:
+        font = cjk_font(max(1, int(34 * (W - 40) / width)))
+    d.text((20, H - 60), caption, fill=(255, 255, 255), font=font)
     return im, warnings
 
 
 def contact(images: list[tuple[str, Image.Image]], cols=3, tw=640) -> Image.Image:
-    th = round(H * tw / W)
+    im = images[0][1]
+    th = max(1, round(im.height * tw / im.width))
     rows = (len(images) + cols - 1) // cols
     sheet = Image.new("RGB", (cols * (tw + 10) + 10, rows * (th + 10) + 10), "white")
     for i, (_, im) in enumerate(images):
@@ -132,15 +136,20 @@ def main():
     ap.add_argument("spec")
     ap.add_argument("-o", "--out", help="默认放在 spec 同目录的 sketches/")
     ap.add_argument("--cols", type=int, default=3)
+    ap.add_argument("--ratio", help="默认沿用影片画幅，片外取 sketch.json 的 ratio 或 16:9")
     a = ap.parse_args()
     spec_path = Path(a.spec)
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     shots = spec.get("shots") or die("sketch.json 里没有 shots")
+    if a.cols < 1:
+        die("--cols 必须为正整数", 2)
+    ratio = a.ratio or film_ratio(spec_path) or spec.get("ratio") or "16:9"
+    size = frame_size(parse_ratio(ratio), "1080p")
     out = Path(a.out) if a.out else spec_path.parent / "sketches"
     out.mkdir(parents=True, exist_ok=True)
     rendered, warns = [], []
     for s in shots:
-        im, w = draw_shot(s)
+        im, w = draw_shot(s, size)
         warns += w
         p = versioned(out / f"{s.get('id', 'shot')}.png")
         im.save(p)

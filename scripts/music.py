@@ -200,12 +200,21 @@ def in_layer(score, name, bar) -> bool:
     return bool(rng) and rng[0] <= bar < rng[1]
 
 
-def render(score: dict) -> tuple[np.ndarray, dict]:
-    bpm = score["bpm"]
+def timing(score: dict) -> tuple[float, float]:
+    bpm = score.get("bpm")
     bpb = score.get("beats_per_bar", 4)
-    beat = 60 / bpm
+    for key, value in (("bpm", bpm), ("beats_per_bar", bpb)):
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            die(f"{key} 须为正的有限数", 2)
+    return 60 / bpm, bpb
+
+
+def render(score: dict) -> tuple[np.ndarray, dict]:
+    beat, bpb = timing(score)
     bar_s = beat * bpb
-    length = score["length_sec"]
+    length = score.get("length_sec")
+    if type(length) not in (int, float) or not math.isfinite(length) or length * SR < 1:
+        die("length_sec 须为有限正数，且至少包含一个采样点", 2)
     mix = {"musicbox": 0.5, "lead": 0.42, "pad": 0.2, "bass": 0.3, "arp": 0.16, "strings": 0.16, "sparkle": 0.12,
            "reverb": 0.22, **score.get("mix", {})}
     total = length + 3
@@ -297,7 +306,7 @@ def render(score: dict) -> tuple[np.ndarray, dict]:
         tt = np.arange(dry.shape[0]) / SR
         dry = dry * (10 ** (np.interp(tt, ts, dbs) / 20))[:, None]
     out = dry + reverb(dry) * mix["reverb"]
-    n = int(length * SR)
+    n = round(length * SR)
     out = out[:n]
     fo = score.get("fade_out")
     if fo:
@@ -327,15 +336,17 @@ def preview(path: Path, x: np.ndarray, score: dict):
     im = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(im)
     mono = np.abs(x).mean(axis=1)
-    win = max(1, len(mono) // W)
-    env = np.array([math.sqrt((mono[i * win:(i + 1) * win] ** 2).mean()) for i in range(W)])
+    # 覆盖完整音轨，短于画布宽度时让相邻像素共用采样点。
+    edges = np.arange(W + 1) * len(mono) // W
+    env = np.array([math.sqrt((mono[i:max(i + 1, j)] ** 2).mean()) for i, j in zip(edges, edges[1:])])
     env = env / (env.max() or 1)
     mid = 230
     for i, v in enumerate(env):
         d.line([(i, mid - v * 150), (i, mid + v * 150)], fill=(90, 120, 200))
     length = len(mono) / SR
     font = cjk_font(18)
-    bar_s = 60 / score["bpm"] * score.get("beats_per_bar", 4)
+    beat, bpb = timing(score)
+    bar_s = beat * bpb
     b = 0
     while b * bar_s <= length:
         x0 = b * bar_s / length * W
@@ -359,6 +370,7 @@ def cmd_render(a):
           f"  平均响度约 {info['rms_db']:.1f} dBFS  峰值 -1 dBFS")
     if a.preview:
         p = versioned(Path(a.preview))
+        p.parent.mkdir(parents=True, exist_ok=True)
         preview(p, x, score)
         print(f"✓ 波形预览 {rel(p)}")
     print("  提醒：我听不到声音，曲子好不好听要你亲自试听。")
@@ -366,11 +378,13 @@ def cmd_render(a):
 
 def cmd_bars(a):
     score = json.loads(Path(a.score).read_text(encoding="utf-8"))
-    bar_s = 60 / score["bpm"] * score.get("beats_per_bar", 4)
+    beat, bpb = timing(score)
+    bar_s = beat * bpb
     for i, c in enumerate(score["chords"]):
         print(f"  第 {i + 1:>2} 小节  {i * bar_s:6.2f}s  {c}")
     for name, t in score.get("markers", {}).items():
-        print(f"  标记「{name}」 {t:.2f}s（第 {int(t // bar_s) + 1} 小节第 {(t % bar_s) / (60 / score['bpm']) + 1:.2f} 拍）")
+        bar, offset = divmod(round(t / beat, 9), bpb)
+        print(f"  标记「{name}」 {t:.2f}s（第 {int(bar) + 1} 小节第 {offset + 1:.2f} 拍）")
 
 
 def main():

@@ -1,3 +1,18 @@
 * text=auto eol=lf
-*.mp4 binary -filter
+# 以下仅声明二进制类型，不启用 LFS 过滤器。
+*.png binary -filter
 *.jpg binary -filter
+*.jpeg binary -filter
+*.webp binary -filter
+*.exr binary -filter
+*.hdr binary -filter
+*.mp4 binary -filter
+*.mov binary -filter
+*.mkv binary -filter
+*.wav binary -filter
+*.mp3 binary -filter
+*.m4a binary -filter
+*.aac binary -filter
+*.flac binary -filter
+*.blend binary -filter
+*.glb binary -filter

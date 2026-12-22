@@ -43,18 +43,17 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import cjk_font, die, need, rel, versioned  # noqa: E402
+from common import cjk_font, die, frame_size, need, parse_size, rel, versioned  # noqa: E402
 
-FFMPEG = need("ffmpeg")
-FFPROBE = need("ffprobe")
 MARK_LOSSLESS = "vc-lossless-rgb"
 MARK_DELIVERY = "vc-bt709"
+AUDIO_RATE = 48000
 
 
 # ---------- 探测与读写 ----------
 
 def probe(path) -> dict:
-    r = subprocess.run([FFPROBE, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+    r = subprocess.run([need("ffprobe"), "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
                        capture_output=True, text=True)
     if r.returncode != 0:
         die(f"ffprobe 读不了 {path}：{r.stderr.strip()[:300]}")
@@ -70,7 +69,7 @@ def vinfo(path) -> dict:
     tags = {k.lower(): v for k, v in (p.get("format", {}).get("tags") or {}).items()}
     nb = vs.get("nb_frames")
     if not nb or not str(nb).isdigit():
-        r = subprocess.run([FFPROBE, "-v", "error", "-count_packets", "-select_streams", "v:0",
+        r = subprocess.run([need("ffprobe"), "-v", "error", "-count_packets", "-select_streams", "v:0",
                             "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
                            capture_output=True, text=True)
         nb = r.stdout.strip().split(",")[0] or "0"
@@ -95,13 +94,27 @@ def to_rgb_filter(info: dict, matrix: str = "auto") -> str:
     return f"scale=in_color_matrix={matrix}:in_range={rng}:flags=accurate_rnd+full_chroma_int,format=rgb24"
 
 
-def read_frames(path, info: dict, matrix="auto", size: tuple[int, int] | None = None):
+def fit_canvas(info: dict, size: tuple[int, int]) -> tuple[int, int, str]:
+    """画幅不同时等比缩放后居中补黑边。超分只处理有效画面。"""
+    w, h = size
+    ratio = info["w"] / info["h"]
+    if abs(w / h - ratio) <= 0.01:
+        return w, h, ""
+    # yuv420p 编码需要偶数尺寸，RGB 拼接允许奇数画布。
+    sw = min(w, max(2, 2 * round(h * ratio / 2)))
+    sh = min(h, max(2, 2 * round(w / ratio / 2)))
+    print(f"  画幅不同，等比缩放到 {sw}×{sh} 后居中补黑边至 {w}×{h}")
+    return sw, sh, f",pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+
+
+def read_frames(path, info: dict, matrix="auto", size: tuple[int, int] | None = None, *, fit=False):
     vf = to_rgb_filter(info, matrix)
     w, h = info["w"], info["h"]
     if size and size != (w, h):
-        vf += f",scale={size[0]}:{size[1]}:flags=lanczos"
+        sw, sh, pad = fit_canvas(info, size) if fit else (*size, "")
+        vf += f",scale={sw}:{sh}:flags=lanczos{pad}"
         w, h = size
-    cmd = [FFMPEG, "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", vf,
+    cmd = [need("ffmpeg"), "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", vf,
            "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     err = tempfile.TemporaryFile()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
@@ -133,7 +146,7 @@ class Writer:
         self.path = path
         self.count = 0
         self.proc = subprocess.Popen(
-            [FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+            [need("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
              "-r", str(fps), "-i", "-", "-c:v", "ffv1", "-level", "3", "-g", "1", "-pix_fmt", "bgr0",
              "-metadata", f"comment={MARK_LOSSLESS}", str(path)], stdin=subprocess.PIPE)
 
@@ -227,6 +240,19 @@ def cmd_frames(a):
 
 # ---------- ingest ----------
 
+def extract_audio(clip, wav: Path, fps: Fraction, start: int, hold: int, frames: int):
+    """按帧换算采样点。片头停留补静音，尾帧定格期间继续播放原声，短音轨补齐。"""
+    # MKV 时间戳常为毫秒精度，直接用 -ss 跳到 1/24 秒会错开 16 个采样点。
+    first = round(start * AUDIO_RATE / fps)
+    total = round(frames * AUDIO_RATE / fps)
+    delay = round(hold * AUDIO_RATE / fps)
+    af = (f"aresample={AUDIO_RATE}:first_pts=0,aformat=channel_layouts=stereo,"
+          f"atrim=start_sample={first}:end_sample={first + total - delay},asetpts=N/SR/TB,"
+          f"adelay={delay}S:all=1,apad=whole_len={total}")
+    subprocess.run([need("ffmpeg"), "-v", "error", "-n", "-i", str(clip),
+                    "-vn", "-af", af, "-c:a", "pcm_s16le", str(wav)], check=True)
+
+
 def cmd_ingest(a):
     info = vinfo(a.clip)
     fps = info["fps"]
@@ -242,6 +268,8 @@ def cmd_ingest(a):
     if a.speed and abs(a.speed - 1) > 1e-6:
         m = max(1, round(len(kept) / a.speed))
         kept = [kept[min(int(k * a.speed), len(kept) - 1)] for k in range(m)]
+    if a.hold_start is not None and (not math.isfinite(a.hold_start) or a.hold_start < 0):
+        die("--hold-start 须为非负有限秒数", 2)
     hold = int(round((a.hold_start or 0) * f))
     if hold > 0:                       # 开头先停在第一帧（比如给转场垫底）
         kept = [kept[0]] * hold + kept
@@ -277,6 +305,11 @@ def cmd_ingest(a):
               f"{'（参考 ' + rel(a.ref) + '）' if a.ref else '（参考本片段首帧）'}")
 
     out = out_path(a.out)
+    # assemble 按同名 WAV 找同期声。旧音轨单独留存时也要让开这个版本。
+    wav = out.with_suffix(".wav")
+    while wav.exists() or wav.is_symlink():
+        out = versioned(versioned(wav).with_suffix(out.suffix))
+        wav = out.with_suffix(".wav")
     w = Writer(out, info["w"], info["h"], fps)
     total = len(kept)
     want_iter = iter(enumerate(kept))
@@ -315,13 +348,7 @@ def cmd_ingest(a):
         if a.speed and abs(a.speed - 1) > 1e-6:
             print("  ! 变过速，同期声没有跟着导出（需要的话后期另配）")
         else:
-            wav = out.with_suffix(".wav")
-            t_a = kept[hold] / f
-            ms = int(round(hold / f * 1000))
-            subprocess.run([FFMPEG, "-v", "error", "-y", "-ss", f"{t_a:.4f}", "-i", str(a.clip), "-t",
-                            f"{(w.count - hold) / f:.4f}", "-vn", "-ac", "2", "-ar", "48000",
-                            "-af", f"adelay={ms}|{ms},apad", "-t", f"{w.count / f:.4f}", "-c:a", "pcm_s16le",
-                            str(wav)], check=True)
+            extract_audio(a.clip, wav, fps, kept[hold], hold, w.count)
             print(f"  同期声 → {rel(wav)}（用之前要用户先听过）")
 
 
@@ -418,8 +445,12 @@ def cmd_assemble(a):
     tl = json.loads(tl_path.read_text(encoding="utf-8"))
     base = tl_path.parent
     fps = Fraction(str(tl.get("fps", 24)))
-    size = tuple(tl.get("size", [1280, 720]))
-    clips = tl["clips"]
+    clips = tl.get("clips")
+    if not clips:
+        die("timeline.json 的 clips 至少需要一个镜头", 2)
+    if "size" in tl and (not isinstance(tl["size"], list) or len(tl["size"]) != 2
+                         or not all(type(x) is int and x > 0 for x in tl["size"])):
+        die("timeline.json 的 size 须为两个正整数，例如 [1280, 720]", 2)
     infos, paths = [], []
     for c in clips:
         p = (base / c["file"]).resolve()
@@ -427,6 +458,7 @@ def cmd_assemble(a):
             die(f"找不到 {p}")
         paths.append(p)
         infos.append(vinfo(p))
+    size = tuple(tl["size"]) if "size" in tl else (infos[0]["w"], infos[0]["h"])
     T_in = [int((c.get("in") or {}).get("frames", 0)) if (c.get("in") or {}).get("type", "cut") != "cut" else 0
             for c in clips]
     T_in[0] = 0
@@ -444,7 +476,7 @@ def cmd_assemble(a):
         n = info["frames"]
         start_out = w.count
         opt = clips[i].get("in") or {}
-        for j, fr in enumerate(read_frames(p, info, size=size)):
+        for j, fr in enumerate(read_frames(p, info, size=size, fit=True)):
             if j < t_in:
                 w.write(transition_frame(opt.get("type"), tail[j], fr, j, t_in, opt))
             elif j >= n - t_next:
@@ -471,7 +503,11 @@ def cmd_assemble(a):
 
 def cmd_deliver(a):
     info = vinfo(a.input)
-    tw, th = (int(x) for x in a.size.lower().split("x"))
+    size = parse_size(a.size) if a.size is not None else frame_size(info["w"] / info["h"], "1080p")
+    if any(x % 2 for x in size):
+        die("H.264 交付的 --size 宽、高均须为偶数", 2)
+    tw, th, pad = fit_canvas(info, size)
+    ffmpeg = need("ffmpeg")
     src = Path(a.input)   # 画面来源；--sr 时换成超分结果。剪辑表（--clip-audio）始终按 a.input 找
     if a.sr:
         if info["w"] >= tw and info["h"] >= th:
@@ -486,8 +522,8 @@ def cmd_deliver(a):
           f"format=yuv420p")
     if sharpen > 0:
         vf += f",unsharp=5:5:{sharpen}:5:5:0"
-    vf += ",setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
-    cmd = [FFMPEG, "-v", "error", "-y", "-i", str(src)]
+    vf += pad + ",setsar=1,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
+    cmd = [ffmpeg, "-v", "error", "-y", "-i", str(src)]
     tracks = []   # (输入序号, 延迟秒, 增益 dB)
     k = 1
     if a.clip_audio:
@@ -511,19 +547,20 @@ def cmd_deliver(a):
     if tracks:
         parts, labels = [], []
         for n, (idx, off, gain) in enumerate(tracks):
-            ms = int(round(off * 1000))
-            parts.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                         f"adelay={ms}|{ms},volume={gain}dB[a{n}]")
+            delay = round(off * AUDIO_RATE)
+            parts.append(f"[{idx}:a]aresample={AUDIO_RATE},aformat=channel_layouts=stereo,"
+                         f"adelay={delay}S:all=1,volume={gain}dB[a{n}]")
             labels.append(f"[a{n}]")
+        samples = round(dur * AUDIO_RATE)
         parts.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=longest,"
-                     f"alimiter=limit=0.95,atrim=0:{dur:.3f}[aout]")
+                     f"alimiter=limit=0.95:latency=1,apad=whole_len={samples},atrim=end_sample={samples}[aout]")
         cmd += ["-filter_complex", ";".join(parts), "-map", "0:v:0", "-map", "[aout]",
                 "-c:a", "aac", "-b:a", "192k"]
     else:
         cmd += ["-map", "0:v:0"]
     cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", str(a.crf),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-            "-metadata", f"comment={MARK_DELIVERY}", "-movflags", "+faststart", "-t", f"{dur:.3f}", str(out)]
+            "-metadata", f"comment={MARK_DELIVERY}", "-movflags", "+faststart", "-t", f"{dur:.9f}", str(out)]
     subprocess.run(cmd, check=True)
     i2 = vinfo(out)
     how = f"AI 超分（{a.sr_model}）" if a.sr else f"lanczos 放大 + 锐化 {sharpen}"
@@ -575,7 +612,7 @@ def main():
     p.set_defaults(func=cmd_assemble)
 
     p = sub.add_parser("deliver"); p.add_argument("input"); p.add_argument("-o", "--out", required=True)
-    p.add_argument("--size", default="1920x1080")
+    p.add_argument("--size", help="宽x高，默认按输入画幅选择 1080p 尺寸，跨画幅时居中补黑边")
     p.add_argument("--sharpen", type=float, default=None, help="锐化强度；默认 0.35，加 --sr 时默认 0")
     p.add_argument("--crf", type=int, default=16)
     p.add_argument("--sr", action="store_true",

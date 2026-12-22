@@ -1,12 +1,23 @@
 {
-  "_说明": "Gemini Omni Flash（Google AI Studio / Gemini API）接口与计价配置。价格以官方账单为准；2026-12-19 按官方文档核对。改价格或参考汇率只改这里。",
+  "_说明": "Gemini API 共用 CLI、汇率与错误分类。models 只列视频，image 单独配置生图。视频价格核对于 2026-12-19，图片于 2026-12-21。以实际账单为准。",
   "_来源": {
     "接口文档": "https://aistudio.google.com/docs/omni.md",
-    "模型价格": "https://aistudio.google.com/docs/pricing.md#gemini-omni-1.2-flash"
+    "模型价格": "https://aistudio.google.com/docs/pricing.md#gemini-omni-1.2-flash",
+    "图片价格": "https://aistudio.google.com/docs/pricing#gemini-nano-banana-3",
+    "图片规格": "https://aistudio.google.com/docs/image-generation"
   },
   "provider": "gemini",
   "cli_candidates": ["gemini-api", "~/.local/bin/gemini-api"],
   "usd_to_cny": 7.25,
+  "image": {
+    "id": "gemini-nano-banana-3",
+    "ratios": ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"],
+    "output_tokens": {"1K": 1120, "2K": 1680, "4K": 3780, "8K": 11340},
+    "usd_per_million": {"input": 1.5, "image": 30, "text": 7.5},
+    "_estimate": "本地单张试算，提示词按 UTF-8 字节数估计 token，另预留每张输入图（含蒙版）和文本/思考。非服务端上限。",
+    "estimated_tokens_per_input_image": 1120,
+    "estimated_text_and_thought_tokens": 1024
+  },
   "default_resolution": "720p",
   "fps": 24,
   "models": {

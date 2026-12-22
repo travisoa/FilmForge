@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """图片检查与处理（首尾帧、设定图）。所有输出都存新文件，不覆盖原图。
 
-  frames.py check  <图...>                                  尺寸、比例、两张是否同尺寸
+  frames.py check  <图...> [--ratio 16:9]                   尺寸、比例、两张是否同尺寸，默认核对影片画幅
   frames.py fit    <图> -o 输出.png [--ratio 16:9] [--size 1280x720] [--anchor center|top|bottom|50%,40%]
                                                              裁成目标比例并缩放（提交 Seedance 前用）
   frames.py pushin <首帧> -o 尾帧.png --scale 1.15 [--center 50%,45%]
@@ -22,6 +22,8 @@
 from __future__ import annotations
 
 import argparse
+import math
+import re
 import sys
 from pathlib import Path
 
@@ -29,7 +31,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import cjk_font, die, rel, versioned  # noqa: E402
+from common import cjk_font, die, film_ratio, frame_size, parse_ratio, parse_size, rel, versioned  # noqa: E402
 
 
 def load(p) -> Image.Image:
@@ -45,11 +47,6 @@ def save(im: Image.Image, out, quiet=False) -> Path:
     if not quiet:
         print(f"✓ {rel(out)}  {im.size[0]}×{im.size[1]}")
     return out
-
-
-def parse_ratio(s: str) -> float:
-    a, b = s.split(":")
-    return int(a) / int(b)
 
 
 def parse_xy(s: str, w: int, h: int) -> tuple[float, float]:
@@ -69,8 +66,16 @@ def parse_box(s: str, w: int, h: int) -> tuple[int, int, int, int]:
     if len(parts) != 4:
         die("--box 写成 x,y,w,h（像素或百分比）")
     full = [w, h, w, h]
-    vals = [float(p[:-1]) / 100 * f if p.endswith("%") else float(p) for p, f in zip(parts, full)]
-    return tuple(int(round(v)) for v in vals)
+    try:
+        x, y, bw, bh = (round(float(p[:-1]) / 100 * f if p.endswith("%") else float(p))
+                        for p, f in zip(parts, full))
+    except (ValueError, OverflowError):
+        die("--box 的坐标和尺寸须为有限数字或百分比", 2)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(w, x + bw), min(h, y + bh)
+    if x1 <= x0 or y1 <= y0:
+        die("--box 宽高须为正数，且至少覆盖画面内一个像素", 2)
+    return x0, y0, x1 - x0, y1 - y0
 
 
 def crop_to_ratio(im: Image.Image, ratio: float, anchor: str) -> Image.Image:
@@ -78,9 +83,9 @@ def crop_to_ratio(im: Image.Image, ratio: float, anchor: str) -> Image.Image:
     if abs(w / h - ratio) < 1e-3:
         return im
     if w / h > ratio:      # 太宽，裁左右
-        nw, nh = round(h * ratio), h
+        nw, nh = max(1, round(h * ratio)), h
     else:                  # 太高，裁上下
-        nw, nh = w, round(w / ratio)
+        nw, nh = w, max(1, round(w / ratio))
     cx, cy = parse_xy(anchor, w, h)
     x0 = int(round(min(max(cx - nw / 2, 0), w - nw)))
     y0 = int(round(min(max(cy - nh / 2, 0), h - nh)))
@@ -97,20 +102,24 @@ def cmd_check(a):
             mode = im.mode
         sizes.append((w, h))
         r = w / h
-        flag = "" if abs(r - 16 / 9) < 0.01 else "　← 不是 16:9"
+        target = a.ratio or film_ratio(p)
+        flag = f"　← 不是 {target}" if target and abs(r - parse_ratio(target)) > 0.01 else ""
         print(f"{rel(p)}  {w}×{h}  比例 {r:.4f}  {mode}{flag}")
     if len(sizes) == 2:
         print("两张尺寸一致 ✓" if sizes[0] == sizes[1] else f"✗ 两张尺寸不一致：{sizes[0]} vs {sizes[1]}")
 
 
 def cmd_fit(a):
-    im = load(a.image)
-    im = crop_to_ratio(im, parse_ratio(a.ratio), a.anchor)
-    if a.size:
-        tw, th = (int(x) for x in a.size.lower().split("x"))
-        if abs(tw / th - parse_ratio(a.ratio)) > 0.01:
-            die(f"--size {a.size} 和 --ratio {a.ratio} 对不上")
-        im = im.resize((tw, th), Image.LANCZOS)
+    target = a.ratio or film_ratio(a.out) or film_ratio(a.image)
+    size = parse_size(a.size) if a.size else None
+    ratio = parse_ratio(target) if target else (size[0] / size[1] if size else 16 / 9)
+    if a.size is None:  # 显式 --size '' 仍表示只裁剪
+        size = frame_size(ratio, "720p")
+    if size and abs(size[0] / size[1] - ratio) > 0.01:
+        die(f"--size {a.size} 和画幅 {target} 对不上", 2)
+    im = crop_to_ratio(load(a.image), ratio, a.anchor)
+    if size:
+        im = im.resize(size, Image.LANCZOS)
     save(im, a.out)
 
 
@@ -136,24 +145,39 @@ def estimate_shift(base: Image.Image, edit: Image.Image, exclude=None, radius=12
         B = np.asarray(edit.convert("L").reduce(s) if s > 1 else edit.convert("L"), dtype=np.float32)
         valid = np.ones_like(A, dtype=bool)
         if exclude:
-            x, y, w, h = (v // s for v in exclude)
-            valid[max(y, 0):y + h, max(x, 0):x + w] = False
+            x, y, w, h = exclude
+            valid[max(y // s, 0):max(0, (y + h + s - 1) // s),
+                  max(x // s, 0):max(0, (x + w + s - 1) // s)] = False
         H, W = A.shape
-        res = {}
+        if not valid.any():
+            return (0, 0), 0.0, 0.0
+        err0 = float(np.abs(A - B)[valid].mean())
+        if err0 == 0 or np.ptp(A[valid]) == 0 or np.ptp(B[valid]) == 0:
+            return (0, 0), err0, err0
+        res = {(0, 0): err0}
         for dx, dy in cands:
+            if abs(dx) >= W or abs(dy) >= H or (dx, dy) == (0, 0):
+                continue
             # edit 平移 (dx,dy) 后和 base 比较：base[y,x] 对 edit[y-dy, x-dx]
             ya, yb = max(dy, 0), H + min(dy, 0)
             xa, xb = max(dx, 0), W + min(dx, 0)
             v = valid[ya:yb, xa:xb]
+            if not v.any():
+                continue
             res[(dx, dy)] = float(np.abs(A[ya:yb, xa:xb] - B[ya - dy:yb - dy, xa - dx:xb - dx])[v].mean())
-        return res
+        # 重复纹理或平涂背景可能让多个位移同分，不能用枚举顺序猜位置。
+        best = min(res.values())
+        winners = [offset for offset, err in res.items() if err == best]
+        if len(winners) != 1 or best >= err0:
+            return (0, 0), err0, err0
+        return winners[0], best, err0
 
-    r = max(1, radius // 2)
-    coarse = search(2, [(dx, dy) for dy in range(-r, r + 1) for dx in range(-r, r + 1)])
-    cx, cy = min(coarse, key=coarse.get)
-    fine = search(1, [(2 * cx + i, 2 * cy + j) for j in range(-2, 3) for i in range(-2, 3)] + [(0, 0)])
-    dx, dy = min(fine, key=fine.get)
-    return dx, dy, fine[(dx, dy)], fine[(0, 0)]
+    r = max(0, radius // 2)
+    (cx, cy), _, _ = search(2, ((dx, dy) for dy in range(-r, r + 1) for dx in range(-r, r + 1)))
+    (dx, dy), err, err0 = search(1, ((x, y) for y in range(2 * cy - 2, 2 * cy + 3)
+                                     for x in range(2 * cx - 2, 2 * cx + 3)
+                                     if max(abs(x), abs(y)) <= radius))
+    return dx, dy, err, err0
 
 
 def shift_image(im: Image.Image, dx: int, dy: int) -> Image.Image:
@@ -215,7 +239,10 @@ def cmd_paste(a):
 
     # 1. 整体错位检查：Codex 重画后常常整体偏几个像素，不对齐就贴会出现双边
     dx, dy, err, err0 = estimate_shift(base, edit, exclude=box, radius=a.align_radius)
-    print(f"  整体错位：dx={dx} dy={dy}（不平移时平均差 {err0:.1f}，平移后 {err:.1f}）")
+    if box and box[0] <= 0 and box[1] <= 0 and box[0] + box[2] >= W and box[1] + box[3] >= H:
+        print("  选框覆盖全图，框外没有可供对齐的像素，保持原位")
+    else:
+        print(f"  整体错位：dx={dx} dy={dy}（不平移时平均差 {err0:.1f}，平移后 {err:.1f}）")
     if (dx or dy) and not a.no_align:
         edit = shift_image(edit, dx, dy)
         print(f"  已把改过的图平移 ({dx},{dy}) 再贴")
@@ -229,7 +256,8 @@ def cmd_paste(a):
         mask = Image.open(a.mask).convert("L").resize(base.size, Image.LANCZOS)
         if box:
             rect = Image.new("L", base.size, 0)
-            ImageDraw.Draw(rect).rectangle((box[0], box[1], box[0] + box[2], box[1] + box[3]), fill=255)
+            x, y, w, h = box
+            rect.paste(255, (x, y, x + w, y + h))
             mask = Image.fromarray(np.minimum(np.asarray(mask), np.asarray(rect)))
     elif a.auto is not None:
         d = np.abs(np.asarray(base, dtype=np.int16) - np.asarray(edit, dtype=np.int16)).max(axis=2).astype(np.uint8)
@@ -250,14 +278,14 @@ def cmd_paste(a):
     else:
         mask = Image.new("L", base.size, 0)
         x, y, w, h = box
-        ImageDraw.Draw(mask).rectangle((x, y, x + w, y + h), fill=255)
+        mask.paste(255, (x, y, x + w, y + h))
     if a.feather > 0:
         mask = mask.filter(ImageFilter.GaussianBlur(a.feather))
     if a.match_color:
         edit = match_color_near(base, edit, mask)
     out = Image.composite(edit, base, mask)
     p = save(out, a.out)
-    mp = p.with_name(p.stem + "_mask.png")
+    mp = versioned(p.with_name(p.stem + "_mask.png"))
     mask.save(mp)
     print(f"  蒙版存为 {rel(mp)}（白色 = 用改过的图）")
 
@@ -267,10 +295,16 @@ def cmd_clean(a):
     im = load(a.image)
     arr = np.asarray(im, dtype=np.float32).copy()
     H, W = arr.shape[:2]
-    x, y, w, h = parse_box(a.box, W, H)
-    x0, x1 = max(x, 0), min(x + w, W)
-    y0, y1 = max(y, 0), min(y + h, H)
+    x0, y0, w, h = parse_box(a.box, W, H)
+    x1, y1 = x0 + w, y0 + h
     n = a.sample
+    if n < 1:
+        die("--sample 必须为正整数", 2)
+    if w == W:
+        die("--box 横跨整行，两侧都没有可用于修补的像素，请缩小选框", 2)
+    if (a.side == "left" and x0 == 0) or (a.side == "right" and x1 == W):
+        die("指定侧没有可用于修补的像素，请调整选框或使用 --side both", 2)
+    t = np.linspace(0, 1, w, dtype=np.float32)[:, None]
     for yy in range(y0, y1):
         left = arr[yy, max(x0 - n, 0):x0].mean(axis=0) if x0 > 0 else None
         right = arr[yy, x1:min(x1 + n, W)].mean(axis=0) if x1 < W else None
@@ -278,7 +312,6 @@ def cmd_clean(a):
             right = left
         if a.side == "right" or left is None:
             left = right
-        t = np.linspace(0, 1, x1 - x0, dtype=np.float32)[:, None]
         arr[yy, x0:x1] = left * (1 - t) + right * t
     out = Image.fromarray(np.clip(arr + 0.5, 0, 255).astype(np.uint8))
     if a.feather > 0:   # 边缘羽化，避免出现硬边
@@ -291,6 +324,11 @@ def cmd_clean(a):
 
 def cmd_key(a):
     """从纯色底上抠出素材，存成带透明通道的 PNG（裁到素材边界）。底色默认品红 #FF00FF。"""
+    if not math.isfinite(a.tol) or a.tol <= 0 or a.shrink < 0:
+        die("--tol 须为正的有限数，--shrink 不能为负数", 2)
+    for color in (a.color, a.match):
+        if color is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            die("--color 和 --match 请写成 #RRGGBB", 2)
     im = load(a.image)
     arr = np.asarray(im, dtype=np.float32)
     key = np.array([int(a.color[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
@@ -306,10 +344,13 @@ def cmd_key(a):
         solid = alpha > 0.98
         near = np.asarray(Image.fromarray((~solid * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(7))) > 0
         ring = solid & near
-        edge_col = np.median(rgb[ring], axis=0)
         semi = (alpha > 0) & ~solid
-        rgb[semi] = edge_col
-        print(f"  描边色 #{''.join(f'{int(v):02X}' for v in edge_col)}，用在 {int(semi.sum())} 个边缘像素上")
+        if ring.any():
+            edge_col = np.median(rgb[ring], axis=0)
+            rgb[semi] = edge_col
+            print(f"  描边色 #{''.join(f'{int(v):02X}' for v in edge_col)}，用在 {int(semi.sum())} 个边缘像素上")
+        elif semi.any():
+            print("  没有不透明描边可供取色，跳过 --edge，保留去底色后的边缘")
     if a.shrink > 0:
         # 边缘再往里收几个像素，丢掉混了底色的那一圈，再轻微羽化
         m = Image.fromarray(((alpha > 0.5) * 255).astype(np.uint8))
@@ -318,11 +359,14 @@ def cmd_key(a):
     if a.match:
         # 把素材主体的中位色调到指定颜色（按通道等比缩放）
         tgt = np.array([int(a.match[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
-        med = np.median(rgb[alpha > 0.98], axis=0)
+        solid = alpha > 0.98
+        if not solid.any():
+            die("没有不透明主体可供 --match 取色，请调整 --tol、--shrink 或去掉 --match", 2)
+        med = np.median(rgb[solid], axis=0)
         rgb = np.clip(rgb * (tgt / np.maximum(med, 1)), 0, 255)
         print(f"  主体中位色 #{''.join(f'{int(v):02X}' for v in med)} → {a.match.upper()}")
     rgba = np.dstack([rgb, alpha * 255]).round().astype(np.uint8)
-    img = Image.fromarray(rgba, "RGBA")
+    img = Image.fromarray(rgba)
     bbox = img.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
     if not bbox:
         die("抠完什么都不剩：底色或 --tol 不对")
@@ -465,9 +509,11 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("check"); p.add_argument("images", nargs="+"); p.set_defaults(func=cmd_check)
+    p.add_argument("--ratio", help="核对指定画幅，省略时读取各图片所在影片的画幅")
 
     p = sub.add_parser("fit"); p.add_argument("image"); p.add_argument("-o", "--out", required=True)
-    p.add_argument("--ratio", default="16:9"); p.add_argument("--size", default="1280x720")
+    p.add_argument("--ratio", help="默认沿用影片画幅，片外按指定尺寸或 16:9")
+    p.add_argument("--size", help="默认按画幅选择 720p 数值，传空字符串只裁剪")
     p.add_argument("--anchor", default="center"); p.set_defaults(func=cmd_fit)
 
     p = sub.add_parser("pushin"); p.add_argument("image"); p.add_argument("-o", "--out", required=True)

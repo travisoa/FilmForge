@@ -34,6 +34,8 @@
 !/prompts/08_后期处理.md
 !/prompts/09_成片复核.md
 !/prompts/10_四线程.md
+!/prompts/11_角色审核.md
+!/prompts/12_生图与修图.md
 !/requirements.txt
 !/scripts/
 !/scripts/check_env.py
@@ -42,6 +44,7 @@
 !/scripts/common.py
 !/scripts/film.py
 !/scripts/frames.py
+!/scripts/gemini_image.py
 !/scripts/music.py
 !/scripts/post.py
 !/scripts/remote/
@@ -57,6 +60,14 @@
 !/tests/examples/score.json
 !/tests/examples/sketch.json
 !/tests/examples/timeline.json
+!/tests/test_aspect_pipeline.py
+!/tests/test_codex_image.py
 !/tests/test_colab_sr.py
+!/tests/test_environment.py
+!/tests/test_frame_alignment.py
+!/tests/test_gemini_image.py
+!/tests/test_music.py
+!/tests/test_post_audio.py
 !/tests/test_review.py
 !/tests/test_submission.py
+!/tests/test_video_recovery.py

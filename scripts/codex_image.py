@@ -5,7 +5,7 @@
   echo "..." | codex_image.py --prompt - --out ...
 
 做的事：
-1. 在提示词前加固定开头（只画一张、不跑命令），默认再加一句横版构图说明。
+1. 在提示词前加固定开头（只画一张、不跑命令），默认按片内画幅提示构图，片外默认横版。
 2. 在一个空的临时目录里运行 `codex exec --skip-git-repo-check -s read-only --json`，
    这样 Codex 不会读到本项目的 AGENTS.md（那是给导演看的）。
 3. 从日志里找到 session id，去 ~/.codex/generated_images/<id>/ 取图，按版本号存到 --out（不覆盖）。
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import die, find_film_dir, load_film, log_decision, rel, versioned  # noqa: E402
+from common import die, find_film_dir, gate_check, load_film, log_decision, photo_owners, rel, versioned  # noqa: E402
 
 HEADER = ("Use your image generation tool to create exactly ONE image. Do not run shell commands. "
           "Do not call any other tools (no MCP tools, no memory lookups).")
@@ -39,25 +39,21 @@ ASPECT_HINT = {
 }
 GEN_DIR = Path.home() / ".codex" / "generated_images"
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
-QUOTA_MARKERS = ("usage limit", "rate limit", "quota", "Rate limit", "Usage limit", "额度")
+QUOTA_MARKERS = ("usage limit", "rate limit", "rate_limit", "usage_limit", "quota", "额度")
 
 
-def gate_check(out: Path) -> None:
-    film_dir = find_film_dir(out.parent)
-    if film_dir is None:
-        # 不在任何片子目录里（比如试画），不设关卡
-        return
-    gates = load_film(film_dir).get("gates", {})
-    if not gates.get("story"):
-        die("规矩 1：用户确认故事前不画任何图。先让用户确认，再运行 film.py confirm <片名> story --quote …", 2)
-    if "04_shots" in out.parts and not gates.get("style"):
-        die("规矩 2：用户确认画风前不画正式镜头。先让用户确认画风，再运行 film.py confirm <片名> style --quote …", 2)
+def find_images(events: list[dict], thread_id: str | None, started: float, *,
+                refs=(), allow_fallback=True) -> list[Path]:
+    """优先使用本次会话的产物。缺少会话 ID 时才考虑按时间查找。"""
+    excluded = {p.resolve() for p in refs}
 
+    def recent(p, since):
+        return (p.suffix.lower() in IMG_EXT and p.is_file() and p.stat().st_mtime >= since
+                and p.resolve() not in excluded)
 
-def find_images(events: list[dict], thread_id: str | None, started: float) -> list[Path]:
     found: list[Path] = []
-    if thread_id and (GEN_DIR / thread_id).is_dir():
-        found = sorted(p for p in (GEN_DIR / thread_id).iterdir() if p.suffix.lower() in IMG_EXT)
+    if thread_id and re.fullmatch(r"[\w-]+", thread_id) and (GEN_DIR / thread_id).is_dir():
+        found = sorted(p for p in (GEN_DIR / thread_id).iterdir() if recent(p, started - 5))
     if not found:
         # 日志里直接写了路径的情况
         def walk(x):
@@ -72,12 +68,12 @@ def find_images(events: list[dict], thread_id: str | None, started: float) -> li
         for ev in events:
             for s in walk(ev):
                 p = Path(s).expanduser()
-                if p.is_file() and p.stat().st_mtime >= started - 5 and p not in found:
+                if p.is_absolute() and recent(p, started - 5) and p not in found:
                     found.append(p)
-    if not found and GEN_DIR.is_dir():
-        # 兜底：本次运行开始之后新出现的图
-        found = sorted((p for p in GEN_DIR.rglob("*") if p.suffix.lower() in IMG_EXT
-                        and p.stat().st_mtime >= started - 5), key=lambda p: p.stat().st_mtime)
+    if not found and not thread_id and allow_fallback and GEN_DIR.is_dir():
+        found = sorted((p for p in GEN_DIR.rglob("*") if recent(p, started)), key=lambda p: p.stat().st_mtime)
+        if len({p.parent for p in found}) > 1:
+            die("发现多个会话的新图，无法识别本次产物。请核对 _codex 日志和生成目录，勿直接重画", 3)
     return found
 
 
@@ -86,7 +82,8 @@ def main():
     ap.add_argument("--prompt", required=True, help="提示词文件，- 表示从标准输入读")
     ap.add_argument("--out", required=True, help="图存到哪里（存在就自动加 _v2…）")
     ap.add_argument("--ref", action="append", default=[], help="参考图，可多次给")
-    ap.add_argument("--aspect", default="16:9", choices=["16:9", "9:16", "none"], help="构图提示，默认 16:9")
+    ap.add_argument("--aspect", choices=["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "none"],
+                    help="构图提示，默认取影片画幅，片外默认 16:9")
     ap.add_argument("--effort", default="medium", help="Codex 推理强度，默认 medium（省额度）")
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
@@ -96,17 +93,28 @@ def main():
     text = sys.stdin.read() if a.prompt == "-" else Path(a.prompt).read_text(encoding="utf-8")
     if not text.strip():
         die("提示词是空的")
+    out_raw = Path(a.out)
+    out = out_raw.resolve()
+    gate_check(out)
+    film_dir = find_film_dir(out.parent)
+    if not a.aspect:
+        a.aspect = load_film(film_dir).get("ratio", "16:9") if film_dir else "16:9"
+    if out_raw.is_dir() or out_raw.is_symlink() or photo_owners(out_raw):
+        die("参考照仅供建立本角色，输出请放在 ref/ 外，且不能是目录或符号链接", 2)
+    for r in a.ref:
+        owners = photo_owners(r)
+        if owners and (film_dir or len(owners) != 1 or owners[0] not in out.parents
+                       or not Path(r).resolve().is_relative_to(owners[0])):
+            die("参考照仅供建立本角色，输出请放在 ref/ 外。片内请改用定稿设定图", 2)
     refs = [Path(r).resolve() for r in a.ref]
     for r in refs:
         if not r.is_file():
             die(f"参考图不存在：{r}")
-    out = Path(a.out).resolve()
-    gate_check(out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     parts = [HEADER]
     if a.aspect != "none":
-        parts.append(ASPECT_HINT[a.aspect])
+        parts.append(ASPECT_HINT.get(a.aspect, f"Compose for a {a.aspect} frame. Keep the subject inside the crop."))
     if refs:
         parts.append(f"{len(refs)} reference image(s) are attached; follow them for character design, "
                      "colors and style unless the text says otherwise.")
@@ -115,7 +123,8 @@ def main():
     stamp = time.strftime("%Y%m%d-%H%M%S")
     logdir = out.parent / "_codex"
     logdir.mkdir(exist_ok=True)
-    (logdir / f"{out.stem}_{stamp}.prompt.txt").write_text(full_prompt, encoding="utf-8")
+    prompt_path = versioned(logdir / f"{out.stem}_{stamp}.prompt.txt")
+    prompt_path.write_text(full_prompt, encoding="utf-8")
 
     workdir = Path(tempfile.mkdtemp(prefix="codex-painter-"))
     cmd = ["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "--json",
@@ -133,24 +142,28 @@ def main():
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
-    (logdir / f"{out.stem}_{stamp}.jsonl").write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr,
-                                                      encoding="utf-8")
+    log_path = versioned(logdir / f"{out.stem}_{stamp}.jsonl")
+    log_path.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr, encoding="utf-8")
     events, thread_id = [], None
     for line in proc.stdout.splitlines():
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
             continue
-        events.append(ev)
-        thread_id = thread_id or ev.get("thread_id") or ev.get("session_id")
+        if isinstance(ev, dict):
+            events.append(ev)
+            ident = ev.get("thread_id") or ev.get("session_id")
+            if not thread_id and isinstance(ident, str):
+                thread_id = ident
 
-    imgs = find_images(events, thread_id, started)
+    blob = (proc.stdout + "\n" + proc.stderr).lower()
+    limited = any(m in blob for m in QUOTA_MARKERS) or bool(re.search(r"\b429\b", blob))
+    imgs = find_images(events, thread_id, started, refs=refs, allow_fallback=proc.returncode == 0 and not limited)
     if not imgs:
-        blob = proc.stdout + proc.stderr
-        if any(m in blob for m in QUOTA_MARKERS):
+        if limited:
             die("Codex 额度看起来用完了：等它恢复再画，不要买额度，也不要一次画太多张。"
                 f"日志：{rel(logdir)}", 4)
-        die(f"没找到生成的图（退出码 {proc.returncode}）。日志：{rel(logdir / f'{out.stem}_{stamp}.jsonl')}", 3)
+        die(f"没找到生成的图（退出码 {proc.returncode}）。日志：{rel(log_path)}", 3)
 
     saved = []
     for i, src in enumerate(imgs):
@@ -167,7 +180,12 @@ def main():
         for p in saved:
             with Image.open(p) as im:
                 w, h = im.size
-            info.append(f"{rel(p)}  {w}×{h}  比例 {w / h:.3f}{'（不是 16:9，提交前要裁）' if abs(w / h - 16 / 9) > 0.01 else ''}")
+            hint = ""
+            if a.aspect != "none":
+                x, y = map(int, a.aspect.split(":"))
+                if abs(w / h - x / y) > 0.01:
+                    hint = f"（与目标 {a.aspect} 不符，提交前要裁）"
+            info.append(f"{rel(p)}  {w}×{h}  比例 {w / h:.3f}{hint}")
     except ImportError:
         info = [rel(p) for p in saved]
     print("✓ 已保存：")
@@ -175,7 +193,6 @@ def main():
         print("  " + line)
     if len(saved) > 1:
         print(f"! Codex 画了 {len(saved)} 张（要求只画一张），多出来的也存了，挑一张用")
-    film_dir = find_film_dir(out.parent)
     if film_dir:
         log_decision(film_dir, f"Codex 出图：{', '.join(rel(p) for p in saved)}")
 

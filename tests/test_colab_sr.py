@@ -1,6 +1,7 @@
 """离线测试 Colab 超分：用假的 colab 命令代替真机器，不花积分，不联网。ffmpeg 是真的。"""
 import argparse
 import contextlib
+import hashlib
 import io
 import shutil
 import subprocess
@@ -14,8 +15,67 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import colab_sr
 import post
 from common import save_json
+from remote import colab_sr_job as job
 
 FFMPEG = shutil.which("ffmpeg")
+
+
+class WeightTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fetch = self.enterContext(patch.object(job.urllib.request, "urlopen"))
+        self.good = b"offline test model"
+        self.name = "animevideov3"
+        self.path = self.folder / (self.name + ".pth")
+        self.spec = job.MODELS[self.name]._replace(sha256=hashlib.sha256(self.good).hexdigest())
+
+    def test_validate_download_and_reuse_verified_cache(self):
+        self.enterContext(patch.dict(job.MODELS, {self.name: self.spec}))
+        self.fetch.return_value = io.BytesIO(self.good)
+        self.assertEqual(job.verified_weights(self.name, self.folder), self.path)
+        self.assertEqual(self.path.read_bytes(), self.good)
+        self.assertEqual(job.verified_weights(self.name, self.folder), self.path)
+        self.fetch.assert_called_once_with(self.spec.url, timeout=60)
+
+    def test_bad_cache_replaced_only_after_successful_verification(self):
+        self.enterContext(patch.dict(job.MODELS, {self.name: self.spec}))
+        self.path.write_bytes(b"old")
+        self.fetch.side_effect = [io.BytesIO(b"broken"), io.BytesIO(self.good)]
+        with self.assertRaisesRegex(SystemExit, "SHA-256"):
+            job.verified_weights(self.name, self.folder)
+        self.assertEqual(self.path.read_bytes(), b"old")
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+        job.verified_weights(self.name, self.folder)
+        self.assertEqual(self.path.read_bytes(), self.good)
+
+    def test_interrupted_download_leaves_no_partial_weights(self):
+        self.fetch.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            job.verified_weights(self.name, self.folder)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_both_pins_reject_unverified_data_before_loading(self):
+        verify = job.verified_weights
+        for name in job.MODELS:
+            argv = ["colab_sr_job.py", "in.mkv", "out.mkv", "--size", "160x90", "--frames", "1", "--model", name]
+            with self.subTest(name=name), patch.object(sys, "argv", argv), \
+                 patch.object(job, "verified_weights", side_effect=lambda key: verify(key, self.folder)):
+                self.fetch.return_value = io.BytesIO(b"bad")
+                with self.assertRaisesRegex(SystemExit, "SHA-256"):
+                    job.main()
+                self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_legacy_video_cache_does_not_require_new_gpu_session(self):
+        src = self.folder / "clip.mkv"
+        cached = self.folder / "clip_sr320x180.mkv"
+        src.write_bytes(b"input")
+        cached.write_bytes(b"prior local result")
+        save_json(cached.with_suffix(".json"), {"version": 2, "model": self.name, "size": [320, 180],
+                                                "source_sha256": colab_sr.sha256(src)})
+        with patch.object(colab_sr, "colab", side_effect=AssertionError), contextlib.redirect_stdout(io.StringIO()):
+            out = colab_sr.upscale(src, "format=rgb24", 12, (320, 180))
+        self.assertEqual(out.resolve(), cached.resolve())
+        self.fetch.assert_not_called()
 
 
 def make_video(path: Path, size: str, frames: int, src: Path | None = None):
@@ -34,6 +94,7 @@ class FakeColab:
         self.upscaled, self.balance, self.fail, self.corrupt = upscaled, balance, fail, corrupt
         self.polls = list(polls)
         self.calls, self.codes = [], []
+        self.installed = []
         vm = tempfile.TemporaryDirectory()
         self._vm = vm   # 随对象一起清理
         self.vm = Path(vm.name)
@@ -63,6 +124,8 @@ class FakeColab:
         rc, out = 0, ""
         if name == "usage":
             out = f"Current balance: {self.balance} compute units\nUsage rate: 2.73/hr\nActive assignments: 0\n"
+        elif name == "install":
+            self.installed.append(args[-1])
         elif name == "upload":
             dst = self.path(args[-1])
             shutil.copy(args[-2], dst)
@@ -83,6 +146,7 @@ class FakeColab:
         return subprocess.CompletedProcess(args, rc, out, "")
 
 
+@unittest.skipUnless(FFMPEG and shutil.which("ffprobe"), "本地视频夹具需要 ffmpeg 和 ffprobe")
 class ColabSRTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -112,10 +176,13 @@ class ColabSRTests(unittest.TestCase):
             if code:
                 compile(code, "colab", "exec")   # 发给 Colab 内核的代码必须能编译
         self.assertIn("'--size', '320x180'", fake.codes[fake.calls.index("launch")])
+        self.assertEqual(fake.installed, ["spandrel==0.4.2"])
         self.assertEqual(out.name, "粗剪_sr320x180.mkv")
         self.assertEqual(colab_sr.count_frames(out), (320, 180, 12))
         meta = colab_sr.load_json(out.with_suffix(".json"))
         self.assertEqual((meta["model"], meta["size"], meta["gpu"]), ("animevideov3", [320, 180], "T4"))
+        self.assertEqual(meta["spandrel_version"], "0.4.2")
+        self.assertEqual(meta["weights_sha256"], job.MODELS["animevideov3"].sha256)
         self.assertIn("AI 超分", (self.root / "审核记录.md").read_text(encoding="utf-8"))
         # 输入、模型、尺寸都没变：直接复用，不再开机
         again = FakeColab(self.good)
